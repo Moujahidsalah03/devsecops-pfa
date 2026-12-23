@@ -84,3 +84,11 @@ def create_app():
         return resp
 
     return app
+
+
+def register_vulnerable(app):
+    @app.get("/api/unsafe")
+    def unsafe():
+        term = request.args.get("q", "")
+        conn = sqlite3.connect("/tmp/notes.db")
+        return jsonify(conn.cursor().execute(f"SELECT * FROM notes WHERE text = '{term}'").fetchall())
