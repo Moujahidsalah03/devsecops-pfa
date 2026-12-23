@@ -4,39 +4,44 @@ on:
   pull_request:
 permissions:
   contents: read
-# TODO durcissement : remplacer les tags d'actions par des SHA et les images par des digests.
+# Actions epinglees par SHA. Reste : images Docker par digest.
 jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - run: docker run --rm -v "$PWD:/src" -w /src ghcr.io/astral-sh/ruff:0.6.9 check .
   tests:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with: {python-version: "3.12"}
       - run: pip install -r requirements-dev.txt && pytest -v
   secrets:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with: {fetch-depth: 0}
       - run: docker run --rm -v "$PWD:/src" zricethezav/gitleaks:v8.18.4 detect --source /src --redact -v
   sast:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - run: docker run --rm -v "$PWD:/src" -w /src semgrep/semgrep:1.90.0 semgrep scan --config p/python --config p/flask --severity ERROR --error
   sca:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - run: docker run --rm -v "$PWD:/src" aquasec/trivy:0.69.3 fs --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 /src
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - run: docker run --rm -v "$PWD:/src" -w /src aquasec/trivy:0.69.3 fs --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 /src
   iac:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - run: docker run --rm -i hadolint/hadolint:v2.12.0 hadolint --failure-threshold error - < Dockerfile
       - run: docker run --rm -v "$PWD:/src" bridgecrew/checkov:3.2.0 -d /src --framework dockerfile terraform
   image:
-    needs: [tests, secrets, sast, sca, iac]
+    needs: [lint, tests, secrets, sast, sca, iac]
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -45,15 +50,15 @@ jobs:
     outputs:
       ref: ${{ steps.push.outputs.ref }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - run: docker build -t app:ci .
       - name: Scan image
         run: docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:0.69.3 image --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 app:ci
       - name: SBOM
         run: docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$PWD:/out" aquasec/trivy:0.69.3 image --format cyclonedx -o /out/sbom.json app:ci
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with: {name: sbom, path: sbom.json}
-      - uses: sigstore/cosign-installer@v3.7.0
+      - uses: sigstore/cosign-installer@dc72c7d5c4d10cd6bcb8cf6e3fd625a9e5e537da # v3.7.0
         if: github.ref == 'refs/heads/main' && github.event_name == 'push'
       - name: Publication et signature
         id: push
@@ -78,9 +83,9 @@ jobs:
     env:
       REF: ${{ needs.image.outputs.ref }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: sigstore/cosign-installer@v3.7.0
-      - uses: hashicorp/setup-terraform@v3
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: sigstore/cosign-installer@dc72c7d5c4d10cd6bcb8cf6e3fd625a9e5e537da # v3.7.0
+      - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3
       - name: Vérification de la signature
         env:
           TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -101,7 +106,7 @@ jobs:
           mkdir zap && chmod 777 zap
           docker run --rm --network host -v "$PWD/zap:/zap/wrk" ghcr.io/zaproxy/zaproxy:stable zap-baseline.py -t http://localhost:8000 -J report.json -r report.html -I
           python3 scripts/zap_gate.py zap/report.json
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with: {name: zap, path: zap/}
   production:
