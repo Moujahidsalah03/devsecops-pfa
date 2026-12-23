@@ -1,0 +1,112 @@
+name: devsecops
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+# TODO durcissement : remplacer les tags d'actions par des SHA et les images par des digests.
+jobs:
+  tests:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install -r requirements-dev.txt && pytest -v
+  secrets:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - run: docker run --rm -v "$PWD:/src" zricethezav/gitleaks:v8.18.4 detect --source /src --redact -v
+  sast:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker run --rm -v "$PWD:/src" -w /src semgrep/semgrep:1.90.0 semgrep scan --config p/python --config p/flask --severity ERROR --error
+  sca:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker run --rm -v "$PWD:/src" aquasec/trivy:0.69.3 fs --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 /src
+  iac:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker run --rm -i hadolint/hadolint:v2.12.0 hadolint --failure-threshold error - < Dockerfile
+      - run: docker run --rm -v "$PWD:/src" bridgecrew/checkov:3.2.0 -d /src --framework dockerfile terraform
+  image:
+    needs: [tests, secrets, sast, sca, iac]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    outputs:
+      ref: ${{ steps.push.outputs.ref }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t app:ci .
+      - name: Scan image
+        run: docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:0.69.3 image --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 app:ci
+      - name: SBOM
+        run: docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$PWD:/out" aquasec/trivy:0.69.3 image --format cyclonedx -o /out/sbom.json app:ci
+      - uses: actions/upload-artifact@v4
+        with: {name: sbom, path: sbom.json}
+      - uses: sigstore/cosign-installer@v3.7.0
+        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+      - name: Publication et signature
+        id: push
+        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          IMG="ghcr.io/${GITHUB_REPOSITORY,,}"
+          docker tag app:ci "$IMG:$GITHUB_SHA"
+          docker push "$IMG:$GITHUB_SHA"
+          REF=$(docker inspect --format '{{index .RepoDigests 0}}' "$IMG:$GITHUB_SHA")
+          cosign sign --yes "$REF"
+          echo "ref=$REF" >> "$GITHUB_OUTPUT"
+  staging-dast:
+    needs: image
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: read
+    env:
+      REF: ${{ needs.image.outputs.ref }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: sigstore/cosign-installer@v3.7.0
+      - uses: hashicorp/setup-terraform@v3
+      - name: Vérification de la signature
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          cosign verify "$REF" \
+            --certificate-identity "https://github.com/$GITHUB_REPOSITORY/.github/workflows/ci.yml@refs/heads/main" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com
+          docker pull "$REF"
+      - name: Déploiement Terraform
+        run: |
+          export TF_VAR_image="$REF" TF_VAR_db_password="$(openssl rand -hex 16)"
+          terraform -chdir=infra init
+          terraform -chdir=infra apply -auto-approve
+          curl --retry 30 --retry-delay 2 --retry-all-errors -fsS http://localhost:8000/
+      - name: DAST ZAP
+        run: |
+          mkdir zap && chmod 777 zap
+          docker run --rm --network host -v "$PWD/zap:/zap/wrk" ghcr.io/zaproxy/zaproxy:stable zap-baseline.py -t http://localhost:8000 -J report.json -r report.html -I
+          python3 scripts/zap_gate.py zap/report.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: zap, path: zap/}
+  production:
+    needs: staging-dast
+    runs-on: ubuntu-24.04
+    environment: production
+    steps:
+      - run: echo "Mise en production simulée (approbation via l'environnement GitHub)"
