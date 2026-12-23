@@ -1,13 +1,27 @@
 import os
+import secrets
 import sqlite3
 import time
 
-from flask import Flask, jsonify, render_template_string, request
+from flask import Flask, jsonify, make_response, render_template_string, request
 
 URL = os.environ.get("DATABASE_URL", "")
 PAGE = """<!doctype html><html lang="fr"><head><meta charset="utf-8"><title>Notes</title></head>
-<body><h1>Notes</h1><form method="post" action="/notes"><input name="text" required maxlength="200">
+<body><h1>Notes</h1><form method="post" action="/notes"><input type="hidden" name="csrf_token" value="{{ token }}"><input name="text" required maxlength="200">
 <button>Ajouter</button></form><ul>{% for n in notes %}<li>{{ n.text }}</li>{% endfor %}</ul></body></html>"""
+
+
+def page(items):
+    token = request.cookies.get("csrf") or secrets.token_urlsafe(32)
+    resp = make_response(render_template_string(PAGE, notes=items, token=token))
+    resp.set_cookie("csrf", token, httponly=True, samesite="Strict")
+    return resp
+
+
+def csrf_ok():
+    cookie = request.cookies.get("csrf", "").encode()
+    sent = request.form.get("csrf_token", "").encode()
+    return bool(cookie) and secrets.compare_digest(cookie, sent)
 
 
 def query(sql, params=()):
@@ -57,13 +71,15 @@ def create_app():
 
     @app.get("/")
     def index():
-        return render_template_string(PAGE, notes=notes())
+        return page(notes())
 
     @app.post("/notes")
     def add_form():
+        if not csrf_ok():
+            return "Jeton CSRF invalide", 403
         if not add(request.form.get("text")):
             return "Texte invalide", 400
-        return render_template_string(PAGE, notes=notes())
+        return page(notes())
 
     @app.get("/api/notes")
     def list_api():
@@ -78,9 +94,14 @@ def create_app():
 
     @app.after_request
     def headers(resp):
-        resp.headers["Content-Security-Policy"] = "default-src 'self'; form-action 'self'; frame-ancestors 'none'"
+        resp.headers["Content-Security-Policy"] = "default-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'"
         resp.headers["X-Content-Type-Options"] = "nosniff"
         resp.headers["X-Frame-Options"] = "DENY"
+        resp.headers["Cross-Origin-Embedder-Policy"] = "require-corp"
+        resp.headers["Cross-Origin-Opener-Policy"] = "same-origin"
+        resp.headers["Cross-Origin-Resource-Policy"] = "same-origin"
+        resp.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
+        resp.headers["Cache-Control"] = "no-store"
         return resp
 
     return app

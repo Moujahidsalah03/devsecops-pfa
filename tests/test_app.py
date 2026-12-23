@@ -24,5 +24,12 @@ def test_sql_injection_is_harmless(client):
 
 
 def test_xss_is_escaped(client):
-    page = client.post("/notes", data={"text": "<script>x</script>"}).data
+    client.get("/")
+    token = client.get_cookie("csrf").value
+    data = {"text": "<script>x</script>", "csrf_token": token}
+    page = client.post("/notes", data=data).data
     assert b"<script>x" not in page
+
+
+def test_csrf_is_required(client):
+    assert client.post("/notes", data={"text": "x"}).status_code == 403
