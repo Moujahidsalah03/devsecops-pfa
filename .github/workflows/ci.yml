@@ -4,13 +4,13 @@ on:
   pull_request:
 permissions:
   contents: read
-# Actions epinglees par SHA. Reste : images Docker par digest.
+# Actions epinglees par SHA. Images Docker epinglees par digest.
 jobs:
   lint:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - run: docker run --rm -v "$PWD:/src" -w /src ghcr.io/astral-sh/ruff:0.6.9 check .
+      - run: docker run --rm -v "$PWD:/src" -w /src ghcr.io/astral-sh/ruff:0.6.9@sha256:a3466ec7dcc449c9ebc802a1bf93f21da078a5f11cf97ae6e7b010c6b4dd2259 check .
   tests:
     runs-on: ubuntu-24.04
     steps:
@@ -23,23 +23,23 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with: {fetch-depth: 0}
-      - run: docker run --rm -v "$PWD:/src" zricethezav/gitleaks:v8.18.4 detect --source /src --redact -v
+      - run: docker run --rm -v "$PWD:/src" zricethezav/gitleaks:v8.18.4@sha256:75bdb2b2f4db213cde0b8295f13a88d6b333091bbfbf3012a4e083d00d31caba detect --source /src --redact -v
   sast:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - run: docker run --rm -v "$PWD:/src" -w /src semgrep/semgrep:1.90.0 semgrep scan --config p/python --config p/flask --severity ERROR --error
+      - run: docker run --rm -v "$PWD:/src" -w /src semgrep/semgrep:1.90.0@sha256:7b625711ba9b6d1a543e308967b18c01b59932490a5536a06422666474bf6ee4 semgrep scan --config p/python --config p/flask --severity ERROR --error
   sca:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - run: docker run --rm -v "$PWD:/src" -w /src aquasec/trivy:0.69.3 fs --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 /src
+      - run: docker run --rm -v "$PWD:/src" -w /src aquasec/trivy:0.69.3@sha256:bcc376de8d77cfe086a917230e818dc9f8528e3c852f7b1aff648949b6258d1c fs --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 /src
   iac:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - run: docker run --rm -i hadolint/hadolint:v2.12.0 hadolint --failure-threshold error - < Dockerfile
-      - run: docker run --rm -v "$PWD:/src" bridgecrew/checkov:3.2.0 -d /src --framework dockerfile terraform
+      - run: docker run --rm -i hadolint/hadolint:v2.12.0@sha256:30a8fd2e785ab6176eed53f74769e04f125afb2f74a6c52aef7d463583b6d45e hadolint --failure-threshold error - < Dockerfile
+      - run: docker run --rm -v "$PWD:/src" bridgecrew/checkov:3.2.0@sha256:74ca1405b93ea7958b9dbe23b0a7de537e149f7e14a090625ea1f25eb432b675 -d /src --framework dockerfile terraform
   image:
     needs: [lint, tests, secrets, sast, sca, iac]
     runs-on: ubuntu-24.04
@@ -53,9 +53,9 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - run: docker build -t app:ci .
       - name: Scan image
-        run: docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:0.69.3 image --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 app:ci
+        run: docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:0.69.3@sha256:bcc376de8d77cfe086a917230e818dc9f8528e3c852f7b1aff648949b6258d1c image --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 app:ci
       - name: SBOM
-        run: docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$PWD:/out" aquasec/trivy:0.69.3 image --format cyclonedx -o /out/sbom.json app:ci
+        run: docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$PWD:/out" aquasec/trivy:0.69.3@sha256:bcc376de8d77cfe086a917230e818dc9f8528e3c852f7b1aff648949b6258d1c image --format cyclonedx -o /out/sbom.json app:ci
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with: {name: sbom, path: sbom.json}
       - uses: sigstore/cosign-installer@dc72c7d5c4d10cd6bcb8cf6e3fd625a9e5e537da # v3.7.0
@@ -104,7 +104,7 @@ jobs:
       - name: DAST ZAP
         run: |
           mkdir zap && chmod 777 zap
-          docker run --rm --network host -v "$PWD/zap:/zap/wrk" ghcr.io/zaproxy/zaproxy:stable zap-full-scan.py -t http://localhost:8000 -J report.json -r report.html -I
+          docker run --rm --network host -v "$PWD/zap:/zap/wrk" ghcr.io/zaproxy/zaproxy:stable@sha256:d0fa70b1d435b883ed66ab97f8b50a5406dc75e9fbaeef80a8884293c8f9437c zap-full-scan.py -t http://localhost:8000 -J report.json -r report.html -I
           python3 scripts/zap_gate.py zap/report.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()

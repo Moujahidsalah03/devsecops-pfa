@@ -13,12 +13,12 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with: {fetch-depth: 0}
       - run: mkdir -p out && chmod 777 out
-      - run: docker run --rm -v "$PWD:/src" zricethezav/gitleaks:v8.18.4 detect --source /src --redact --exit-code 0 --report-format sarif --report-path /src/out/secrets.sarif
-      - run: docker run --rm -v "$PWD:/src" -w /src semgrep/semgrep:1.90.0 semgrep scan --config p/python --config p/flask --sarif -o out/sast.sarif
-      - run: docker run --rm -v "$PWD:/src" aquasec/trivy:0.69.3 fs --scanners vuln --format sarif -o /src/out/sca.sarif /src
-      - run: docker run --rm -v "$PWD:/src" bridgecrew/checkov:3.2.0 -d /src --framework dockerfile terraform --soft-fail -o sarif --output-file-path /src/out
+      - run: docker run --rm -v "$PWD:/src" zricethezav/gitleaks:v8.18.4@sha256:75bdb2b2f4db213cde0b8295f13a88d6b333091bbfbf3012a4e083d00d31caba detect --source /src --redact --exit-code 0 --report-format sarif --report-path /src/out/secrets.sarif
+      - run: docker run --rm -v "$PWD:/src" -w /src semgrep/semgrep:1.90.0@sha256:7b625711ba9b6d1a543e308967b18c01b59932490a5536a06422666474bf6ee4 semgrep scan --config p/python --config p/flask --sarif -o out/sast.sarif
+      - run: docker run --rm -v "$PWD:/src" aquasec/trivy:0.69.3@sha256:bcc376de8d77cfe086a917230e818dc9f8528e3c852f7b1aff648949b6258d1c fs --scanners vuln --format sarif -o /src/out/sca.sarif /src
+      - run: docker run --rm -v "$PWD:/src" bridgecrew/checkov:3.2.0@sha256:74ca1405b93ea7958b9dbe23b0a7de537e149f7e14a090625ea1f25eb432b675 -d /src --framework dockerfile terraform --soft-fail -o sarif --output-file-path /src/out
       - run: docker build -t app:ci .
-      - run: docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$PWD/out:/out" aquasec/trivy:0.69.3 image --format sarif -o /out/image.sarif app:ci
+      - run: docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$PWD/out:/out" aquasec/trivy:0.69.3@sha256:bcc376de8d77cfe086a917230e818dc9f8528e3c852f7b1aff648949b6258d1c image --format sarif -o /out/image.sarif app:ci
       - uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
         with: {sarif_file: out/secrets.sarif, category: secrets}
       - uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
