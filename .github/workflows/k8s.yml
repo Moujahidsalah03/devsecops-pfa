@@ -1,0 +1,60 @@
+name: kubernetes
+on:
+  workflow_dispatch:
+  workflow_run:
+    workflows: [devsecops]
+    types: [completed]
+    branches: [main]
+permissions:
+  contents: read
+  packages: read
+jobs:
+  deploy:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-24.04
+    env:
+      SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+      TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: {ref: "${{ env.SHA }}"}
+      - name: Image signee
+        run: |
+          echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          REPO="ghcr.io/${GITHUB_REPOSITORY,,}"
+          DIGEST=$(docker buildx imagetools inspect "$REPO:$SHA" --format '{{.Manifest.Digest}}')
+          echo "REPO=$REPO" >> "$GITHUB_ENV"
+          echo "IMG=$REPO@$DIGEST" >> "$GITHUB_ENV"
+      - name: Cluster et Kyverno
+        run: |
+          kind create cluster --wait 120s
+          helm repo add kyverno https://kyverno.github.io/kyverno/
+          helm install kyverno kyverno/kyverno -n kyverno --create-namespace --version "~3.9.0" --wait --timeout 5m
+      - name: Secrets et politiques
+        run: |
+          kubectl create namespace test
+          for ns in kyverno default; do
+            kubectl -n $ns create secret docker-registry ghcr --docker-server=ghcr.io --docker-username="$GITHUB_ACTOR" --docker-password="$TOKEN"
+          done
+          kubectl create secret generic db --from-literal=password="$(openssl rand -hex 16)"
+          kubectl label namespace default pod-security.kubernetes.io/enforce=restricted
+          sed -e "s#__REPO__#$REPO#g" -e "s#__GH__#$GITHUB_REPOSITORY#g" k8s/policies.yaml | kubectl apply -f -
+          sleep 45
+      - name: Deploiement
+        run: |
+          DB=$(grep -oE 'postgres:16-alpine@sha256:[0-9a-f]{64}' infra/main.tf | head -n1)
+          sed -e "s#__DB__#$DB#" -e "s#__IMG__#$IMG#" k8s/app.yaml | kubectl apply -f -
+          kubectl rollout status deployment/db --timeout=180s
+          kubectl rollout status deployment/app --timeout=180s
+          kubectl get pods -o wide
+      - name: Tests de refus
+        run: |
+          out=$(kubectl -n test run root --image="$IMG" --dry-run=server 2>&1) && { echo "ERREUR : pod root accepte"; exit 1; }
+          echo "$out"; echo "$out" | grep -q REGLE-NONROOT
+          out=$(kubectl -n test run autre --image=nginx:latest --overrides='{"spec":{"securityContext":{"runAsNonRoot":true}}}' --dry-run=server 2>&1) && { echo "ERREUR : image inconnue acceptee"; exit 1; }
+          echo "$out"; echo "$out" | grep -q REGLE-IMAGES
+      - name: Diagnostic
+        if: failure()
+        run: |
+          kubectl get events -A --sort-by=.lastTimestamp | tail -n 40
+          kubectl get validatingpolicies,imagevalidatingpolicies -o yaml | tail -n 80
