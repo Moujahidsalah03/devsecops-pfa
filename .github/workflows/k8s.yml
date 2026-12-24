@@ -30,13 +30,28 @@ jobs:
           kind create cluster --wait 120s
           helm repo add kyverno https://kyverno.github.io/kyverno/
           helm install kyverno kyverno/kyverno -n kyverno --create-namespace --version "~3.9.0" --wait --timeout 5m
+      - name: Vault
+        run: |
+          helm repo add hashicorp https://helm.releases.hashicorp.com
+          helm install vault hashicorp/vault -n vault --create-namespace --version 0.34.1 --set server.dev.enabled=true
+          sleep 10
+          kubectl -n vault wait --for=condition=Ready pod/vault-0 --timeout=180s
+          kubectl -n vault rollout status deployment/vault-agent-injector --timeout=180s
+          PW=$(openssl rand -hex 16); echo "::add-mask::$PW"
+          v() { kubectl -n vault exec -i vault-0 -- vault "$@"; }
+          v kv put secret/app password="$PW" > /dev/null
+          v auth enable kubernetes
+          v write auth/kubernetes/config kubernetes_host=https://kubernetes.default.svc:443
+          echo 'path "secret/data/app" { capabilities = ["read"] }' | v policy write app -
+          v write auth/kubernetes/role/app bound_service_account_names=app bound_service_account_namespaces=default policies=app ttl=10m
+          kubectl create serviceaccount app
+          kubectl create secret generic db --from-literal=password="$PW"
       - name: Secrets et politiques
         run: |
           kubectl create namespace test
           for ns in kyverno default; do
             kubectl -n $ns create secret docker-registry ghcr --docker-server=ghcr.io --docker-username="$GITHUB_ACTOR" --docker-password="$TOKEN"
           done
-          kubectl create secret generic db --from-literal=password="$(openssl rand -hex 16)"
           kubectl label namespace default pod-security.kubernetes.io/enforce=restricted
           sed -e "s#__REPO__#$REPO#g" -e "s#__GH__#$GITHUB_REPOSITORY#g" k8s/policies.yaml | kubectl apply -f -
           sleep 45
@@ -47,6 +62,11 @@ jobs:
           kubectl rollout status deployment/db --timeout=180s
           kubectl rollout status deployment/app --timeout=180s
           kubectl get pods -o wide
+      - name: Verification Vault
+        run: |
+          kubectl get pod -l app=app -o jsonpath='{.items[0].spec.initContainers[*].name}{"\n"}'
+          kubectl exec deploy/app -c app -- sh -c 'test -s /vault/secrets/db && echo "Secret fourni par Vault"'
+          kubectl exec deploy/app -c app -- python -c 'import urllib.request as u; r=u.Request("http://127.0.0.1:8000/api/notes", data=b"{\"text\":\"ok\"}", headers={"Content-Type":"application/json"}); print(u.urlopen(r).status, u.urlopen("http://127.0.0.1:8000/api/notes").read())'
       - name: Tests de refus
         run: |
           out=$(kubectl -n test run root --image="$IMG" --dry-run=server 2>&1) && { echo "ERREUR : pod root accepte"; exit 1; }
