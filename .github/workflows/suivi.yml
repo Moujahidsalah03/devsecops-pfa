@@ -1,0 +1,37 @@
+name: suivi
+on:
+  workflow_run:
+    workflows: [devsecops]
+    types: [completed]
+permissions:
+  actions: read
+  issues: write
+env:
+  GH_TOKEN: ${{ github.token }}
+  GH_REPO: ${{ github.repository }}
+jobs:
+  metriques:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Tableau des metriques
+        run: |
+          gh api "repos/$GH_REPO/actions/workflows/ci.yml/runs?per_page=50&status=completed" > runs.json
+          {
+            echo "## Metriques DevSecOps"
+            jq -r '.workflow_runs as $r
+              | [$r[] | select(.conclusion=="success") | (.updated_at|fromdate) - (.run_started_at|fromdate)] as $d
+              | "Executions : \($r|length) | reussies : \($d|length) | bloquees : \([$r[]|select(.conclusion=="failure")]|length)",
+                "Duree moyenne des reussites (attente d approbation comprise) : \(if ($d|length)>0 then (($d|add)/($d|length)|floor) else 0 end) s",
+                "", "| Run | Branche | Resultat | Duree (s) |", "|---|---|---|---|",
+                ($r[] | "| \(.run_number) | \(.head_branch) | \(.conclusion) | \((.updated_at|fromdate) - (.run_started_at|fromdate)) |")' runs.json
+          } >> "$GITHUB_STEP_SUMMARY"
+  notification:
+    if: github.event.workflow_run.conclusion == 'failure'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Ouvrir un ticket
+        env:
+          BRANCH: ${{ github.event.workflow_run.head_branch }}
+          URL: ${{ github.event.workflow_run.html_url }}
+        run: |
+          gh issue create --title "Pipeline bloque sur $BRANCH" --body "Un quality gate a echoue : $URL"
