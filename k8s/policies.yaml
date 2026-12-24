@@ -1,0 +1,49 @@
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata: {name: require-non-root}
+spec:
+  validationActions: [Deny]
+  matchConstraints:
+    resourceRules:
+      - {apiGroups: [""], apiVersions: [v1], operations: [CREATE, UPDATE], resources: [pods]}
+  validations:
+    - expression: "object.spec.?securityContext.?runAsNonRoot.orValue(false) == true"
+      message: "REGLE-NONROOT : le pod doit declarer runAsNonRoot"
+---
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata: {name: allowed-images}
+spec:
+  validationActions: [Deny]
+  matchConstraints:
+    resourceRules:
+      - {apiGroups: [""], apiVersions: [v1], operations: [CREATE, UPDATE], resources: [pods]}
+  validations:
+    - expression: "object.spec.containers.all(c, c.image.startsWith('__REPO__@sha256:') || c.image.startsWith('postgres:16-alpine@sha256:'))"
+      message: "REGLE-IMAGES : image non autorisee ou sans digest"
+---
+apiVersion: policies.kyverno.io/v1
+kind: ImageValidatingPolicy
+metadata: {name: verify-signature}
+spec:
+  validationActions: [Deny]
+  webhookConfiguration: {timeoutSeconds: 30}
+  matchConstraints:
+    resourceRules:
+      - {apiGroups: [""], apiVersions: [v1], operations: [CREATE, UPDATE], resources: [pods]}
+  matchImageReferences:
+    - glob: "__REPO__*"
+  credentials:
+    secrets: [ghcr]
+  attestors:
+    - name: ci
+      cosign:
+        keyless:
+          identities:
+            - issuer: https://token.actions.githubusercontent.com
+              subject: https://github.com/__GH__/.github/workflows/ci.yml@refs/heads/main
+        ctlog:
+          url: https://rekor.sigstore.dev
+  validations:
+    - expression: "images.containers.map(image, verifyImageSignatures(image, [attestors.ci])).all(n, n > 0)"
+      message: "REGLE-SIGNATURE : image non signee par le pipeline"
