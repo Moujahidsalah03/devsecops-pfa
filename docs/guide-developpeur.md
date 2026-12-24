@@ -14,3 +14,4 @@
 | iac | Mauvaise configuration | Corriger Dockerfile ou Terraform |
 
 Faux positif : ajouter une exception datee dans `.trivyignore` via pull request.
+Les commits sont signes avec une cle SSH.
