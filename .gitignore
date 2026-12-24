@@ -5,3 +5,4 @@ __pycache__/
 *.tfstate*
 sbom.json
 zap/
+.coverage
