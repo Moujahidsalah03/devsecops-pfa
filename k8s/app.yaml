@@ -30,17 +30,25 @@ metadata: {name: app}
 spec:
   selector: {matchLabels: {app: app}}
   template:
-    metadata: {labels: {app: app}}
+    metadata:
+      labels: {app: app}
+      annotations:
+        vault.hashicorp.com/agent-inject: "true"
+        vault.hashicorp.com/agent-pre-populate-only: "true"
+        vault.hashicorp.com/role: app
+        vault.hashicorp.com/agent-inject-secret-db: secret/data/app
+        vault.hashicorp.com/agent-inject-template-db: |
+          {{- with secret "secret/data/app" -}}
+          export DATABASE_URL="postgresql://postgres:{{ .Data.data.password }}@db:5432/postgres"
+          {{- end }}
     spec:
-      automountServiceAccountToken: false
+      serviceAccountName: app
       imagePullSecrets: [{name: ghcr}]
       securityContext: {runAsNonRoot: true, runAsUser: 10001, seccompProfile: {type: RuntimeDefault}}
       containers:
         - name: app
           image: __IMG__
-          env:
-            - {name: PW, valueFrom: {secretKeyRef: {name: db, key: password}}}
-            - {name: DATABASE_URL, value: "postgresql://postgres:$(PW)@db:5432/postgres"}
+          command: ["sh", "-c", ". /vault/secrets/db && exec gunicorn --preload -b 0.0.0.0:8000 'app:create_app()'"]
           ports: [{containerPort: 8000}]
           readinessProbe: {httpGet: {path: /, port: 8000}}
           resources: {limits: {cpu: 500m, memory: 256Mi}}
