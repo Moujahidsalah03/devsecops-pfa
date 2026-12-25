@@ -35,3 +35,11 @@ jobs:
           URL: ${{ github.event.workflow_run.html_url }}
         run: |
           gh issue create --title "Pipeline bloque sur $BRANCH" --body "Un quality gate a echoue : $URL"
+      - name: Telegram
+        env:
+          BOT: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          CHAT: ${{ secrets.TELEGRAM_CHAT_ID }}
+          BRANCH: ${{ github.event.workflow_run.head_branch }}
+          URL: ${{ github.event.workflow_run.html_url }}
+        run: |
+          curl -fsS -o /dev/null "https://api.telegram.org/bot$BOT/sendMessage" -d chat_id="$CHAT" --data-urlencode text="Pipeline bloque sur $BRANCH : $URL"
