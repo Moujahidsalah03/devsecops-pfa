@@ -1,0 +1,51 @@
+name: conformite
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  outils:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - run: mkdir -p out && chmod 777 out && docker build -t app:ci .
+      - name: Licences (Trivy)
+        run: docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:0.69.3 image --scanners license app:ci | tee out/licences.txt
+      - name: CIS Docker (Trivy)
+        run: docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:0.69.3 image --compliance docker-cis-1.6.0 --report summary app:ci | tee out/cis-docker.txt
+      - name: SAST Bandit
+        run: pip install bandit==1.8.0 && bandit -r app --exit-zero | tee out/bandit.txt
+      - name: Scan Grype
+        run: |
+          V=$(git ls-remote --tags --refs https://github.com/anchore/grype | awk -F/ '{print $3}' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n3 | head -n1)
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock "anchore/grype:$V" app:ci | tee out/grype.txt
+      - name: DAST Nuclei
+        run: |
+          export DB_PASSWORD=$(openssl rand -hex 16)
+          docker compose up -d --build --wait
+          docker run --rm --network host projectdiscovery/nuclei:latest -u http://localhost:8000 -severity low,medium,high,critical | tee out/nuclei.txt
+          docker compose down
+      - name: Hooks pre-commit
+        run: pip install pre-commit==4.0.1 && pre-commit run --all-files
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with: {name: conformite, path: out/}
+  scorecard:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: OpenSSF Scorecard
+        env:
+          GITHUB_AUTH_TOKEN: ${{ github.token }}
+        run: docker run --rm -e GITHUB_AUTH_TOKEN gcr.io/openssf/scorecard:stable --repo="github.com/$GITHUB_REPOSITORY" --show-details
+  kube-bench:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: CIS Kubernetes
+        run: |
+          kind create cluster --wait 120s
+          V=$(git ls-remote --tags --refs https://github.com/aquasecurity/kube-bench | awk -F/ '{print $3}' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n1)
+          kubectl apply -f "https://raw.githubusercontent.com/aquasecurity/kube-bench/$V/job.yaml"
+          kubectl wait --for=condition=complete job/kube-bench --timeout=240s
+          kubectl logs job/kube-bench

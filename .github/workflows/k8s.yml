@@ -7,7 +7,7 @@ on:
     branches: [main]
 permissions:
   contents: read
-  packages: read
+  packages: write
 jobs:
   deploy:
     if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
@@ -73,6 +73,21 @@ jobs:
           echo "$out"; echo "$out" | grep -q REGLE-NONROOT
           out=$(kubectl -n test run autre --image=nginx:latest --overrides='{"spec":{"securityContext":{"runAsNonRoot":true}}}' --dry-run=server 2>&1) && { echo "ERREUR : image inconnue acceptee"; exit 1; }
           echo "$out"; echo "$out" | grep -q REGLE-IMAGES
+      - name: Refus d'une image non signee
+        run: |
+          printf 'FROM %s\nLABEL test=unsigned\n' "$IMG" | docker build -t "$REPO:unsigned-test" -
+          docker push "$REPO:unsigned-test"
+          BAD="$REPO@$(docker buildx imagetools inspect "$REPO:unsigned-test" --format '{{.Manifest.Digest}}')"
+          out=$(kubectl -n test run nonsigne --image="$BAD" --overrides='{"spec":{"securityContext":{"runAsNonRoot":true}}}' --dry-run=server 2>&1) && { echo "ERREUR : image non signee acceptee"; exit 1; }
+          echo "$out"; echo "$out" | grep -qE 'verify-signature|REGLE-SIGNATURE'
+      - name: Rollback automatique
+        run: |
+          kubectl patch deployment app --type=json -p '[{"op":"replace","path":"/spec/template/spec/containers/0/command","value":["false"]}]'
+          if kubectl rollout status deployment/app --timeout=60s; then echo "ERREUR : version cassee acceptee"; exit 1; fi
+          echo "Version defaillante detectee : retour arriere"
+          kubectl rollout undo deployment/app
+          kubectl rollout status deployment/app --timeout=180s
+          kubectl get pods
       - name: Diagnostic
         if: failure()
         run: |
