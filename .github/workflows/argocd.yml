@@ -1,0 +1,65 @@
+name: argocd
+on:
+  workflow_dispatch:
+  workflow_run:
+    workflows: [devsecops]
+    types: [completed]
+    branches: [main]
+permissions:
+  contents: read
+  packages: read
+jobs:
+  gitops:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-24.04
+    env:
+      SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+      TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: {ref: "${{ env.SHA }}"}
+      - name: Cluster et Argo CD
+        run: |
+          kind create cluster --wait 120s
+          helm repo add argo https://argoproj.github.io/argo-helm
+          helm install argocd argo/argo-cd -n argocd --create-namespace --version 10.19.1 --wait --timeout 8m
+      - name: Application Argo CD
+        run: |
+          echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          REPO="ghcr.io/${GITHUB_REPOSITORY,,}"
+          IMG="$REPO@$(docker buildx imagetools inspect "$REPO:$SHA" --format '{{.Manifest.Digest}}')"
+          kubectl create secret docker-registry ghcr --docker-server=ghcr.io --docker-username="$GITHUB_ACTOR" --docker-password="$TOKEN"
+          kubectl create secret generic db --from-literal=password="$(openssl rand -hex 16)"
+          cat <<APP | kubectl apply -f -
+          apiVersion: argoproj.io/v1alpha1
+          kind: Application
+          metadata: {name: pfa, namespace: argocd}
+          spec:
+            project: default
+            source:
+              repoURL: https://github.com/$GITHUB_REPOSITORY.git
+              targetRevision: main
+              path: gitops
+              kustomize: {images: ["app=$IMG"]}
+            destination: {server: "https://kubernetes.default.svc", namespace: default}
+            syncPolicy: {automated: {prune: true, selfHeal: true}}
+          APP
+          kubectl -n argocd wait application/pfa --for=jsonpath='{.status.sync.status}'=Synced --timeout=300s
+          kubectl -n argocd wait application/pfa --for=jsonpath='{.status.health.status}'=Healthy --timeout=300s
+          kubectl -n argocd get application pfa
+          kubectl get pods
+      - name: Test auto-reparation
+        run: |
+          kubectl scale deployment app --replicas=3
+          echo "Derive volontaire : 3 replicas demandes (Git en declare 1)"
+          for i in $(seq 60); do
+            n=$(kubectl get deployment app -o jsonpath='{.spec.replicas}')
+            [ "$n" = 1 ] && { echo "Argo CD a retabli 1 replica"; exit 0; }
+            sleep 3
+          done
+          echo "Derive non corrigee"; exit 1
+      - name: Diagnostic
+        if: failure()
+        run: |
+          kubectl -n argocd get application pfa -o yaml | tail -n 60
+          kubectl get events --sort-by=.lastTimestamp | tail -n 30
