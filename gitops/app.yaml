@@ -1,0 +1,24 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: app}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: app}}
+  template:
+    metadata: {labels: {app: app}}
+    spec:
+      automountServiceAccountToken: false
+      imagePullSecrets: [{name: ghcr}]
+      securityContext: {runAsNonRoot: true, runAsUser: 10001, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: app
+          image: app
+          env:
+            - {name: PW, valueFrom: {secretKeyRef: {name: db, key: password}}}
+            - {name: DATABASE_URL, value: "postgresql://postgres:$(PW)@db:5432/postgres"}
+          ports: [{containerPort: 8000}]
+          readinessProbe: {httpGet: {path: /, port: 8000}}
+          resources: {limits: {cpu: 500m, memory: 256Mi}}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+          volumeMounts: [{name: tmp, mountPath: /tmp}]
+      volumes: [{name: tmp, emptyDir: {}}]
