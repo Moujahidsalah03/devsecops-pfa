@@ -9,7 +9,7 @@ jobs:
   outils:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - run: mkdir -p out && chmod 777 out && docker build -t app:ci .
       - name: Licences (Trivy)
         run: docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:0.69.3 image --scanners license app:ci | tee out/licences.txt

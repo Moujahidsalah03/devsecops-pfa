@@ -10,7 +10,7 @@ jobs:
   sarif:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: {fetch-depth: 0}
       - run: mkdir -p out && chmod 777 out
       - run: docker run --rm -v "$PWD:/src" zricethezav/gitleaks:v8.18.4@sha256:75bdb2b2f4db213cde0b8295f13a88d6b333091bbfbf3012a4e083d00d31caba detect --source /src --redact --exit-code 0 --report-format sarif --report-path /src/out/secrets.sarif
