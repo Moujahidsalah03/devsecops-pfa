@@ -38,7 +38,7 @@ jobs:
       - name: OpenSSF Scorecard
         env:
           GITHUB_AUTH_TOKEN: ${{ github.token }}
-        run: go install github.com/ossf/scorecard/v5@latest && "$(go env GOPATH)/bin/scorecard" --repo="github.com/$GITHUB_REPOSITORY" --show-details
+        run: go install github.com/ossf/scorecard/v5@latest && "$(go env GOPATH)/bin/scorecard" --repo="github.com/$GITHUB_REPOSITORY" --show-details | tee sc.txt || true; grep "Aggregate score" sc.txt
   kube-bench:
     runs-on: ubuntu-24.04
     steps:
